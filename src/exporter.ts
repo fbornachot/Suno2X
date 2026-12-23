@@ -9,7 +9,10 @@ import {
   canEncodeVideo,
 } from 'mediabunny';
 import { FPS } from './analysis';
+import { createBackgroundReader, loopTimestamp, type BackgroundVideo } from './background-video';
 import { drawFrame, type RenderState } from './renderer';
+import type { AmbienceRenderer } from './visuals/engine';
+import type { AmbienceSettings } from './visuals/settings';
 
 export interface ExportFormat {
   id: string;
@@ -33,9 +36,9 @@ export const X_FREE_MAX = 140; // secondes
 export type Weight = 'light' | 'balanced' | 'max';
 
 // Débit vidéo cible en bits par pixel et par image (référence 1080×1350 à 30 i/s) :
-// léger ≈ 2,5 Mbit/s, équilibré ≈ 5 Mbit/s, max ≈ 8 Mbit/s. Débit variable : un contenu
-// peu animé descend souvent bien en dessous de la cible.
-const BPP: Record<Weight, number> = { light: 0.057, balanced: 0.114, max: 0.18 };
+// léger ≈ 2,5 Mbit/s, équilibré ≈ 5 Mbit/s, max ≈ 15,7 Mbit/s.
+// La cible Max élevée aide à conserver les particules et les détails fins.
+const BPP: Record<Weight, number> = { light: 0.057, balanced: 0.114, max: 0.36 };
 export const AUDIO_BITRATE = 192_000;
 
 export function videoBitrate(width: number, height: number, weight: Weight): number {
@@ -71,14 +74,14 @@ async function ensureAac() {
 }
 
 /** Extrait [start, end] de l'audio, avec fondus si l'extrait est coupé */
-function sliceAudio(buf: AudioBuffer, start: number, end: number): AudioBuffer {
+function sliceAudio(buf: AudioBuffer, start: number, end: number, ending: 'fade' | 'loop'): AudioBuffer {
   const sr = buf.sampleRate;
   const s0 = Math.max(0, Math.floor(start * sr));
   const s1 = Math.min(buf.length, Math.floor(end * sr));
   const len = Math.max(1, s1 - s0);
   const out = new AudioBuffer({ length: len, numberOfChannels: Math.min(2, buf.numberOfChannels), sampleRate: sr });
-  const fadeIn = start > 0.05 ? Math.floor(0.25 * sr) : 0;
-  const fadeOut = end < buf.duration - 0.05 ? Math.floor(1.2 * sr) : 0;
+  const fadeIn = ending === 'fade' && start > 0.05 ? Math.floor(0.25 * sr) : 0;
+  const fadeOut = ending === 'fade' ? Math.floor(1.2 * sr) : 0;
   for (let c = 0; c < out.numberOfChannels; c++) {
     const src = buf.getChannelData(c).subarray(s0, s1);
     const dst = out.getChannelData(c);
@@ -94,19 +97,39 @@ export function exportVideo(
   audio: AudioBuffer,
   onProgress: (p: ExportProgress) => void,
   weight: Weight = 'balanced',
+  background?: { source: BackgroundVideo; speed: number },
+  ambience?: { settings: AmbienceSettings; image: ImageBitmap | null },
 ): ExportJob {
   let cancelled = false;
   let output: Output | null = null;
+  let reader: ReturnType<typeof createBackgroundReader> | undefined;
+  let ambienceRenderer: AmbienceRenderer | undefined;
 
+  const check = () => { if (cancelled) throw new DOMException('Export annulé', 'AbortError'); };
   const promise = (async () => {
     onProgress({ phase: 'prepare', progress: 0 });
     const { width, height } = base;
     const bitrate = videoBitrate(width, height, weight);
+    const probe = { width, height, bitrate, frameRate: FPS };
+    // On the Intel Arc test machine, the default browser encoder produced
+    // black blocks on some frames of an otherwise intact WebGL composition.
+    const useSoftware = !!ambience && await canEncodeVideo('avc', {
+      ...probe,
+      hardwareAcceleration: 'prefer-software',
+    });
+    check();
 
-    if (!(await canEncodeVideo('avc', { width, height, bitrate }))) {
+    if (!useSoftware && !(await canEncodeVideo('avc', probe))) {
       throw new Error("Ton navigateur ne sait pas encoder en H.264. Utilise Chrome, Edge ou Safari récent sur ordinateur.");
     }
+    check();
     await ensureAac();
+    check();
+    if (ambience) {
+      const { createAmbience } = await import('./visuals/engine');
+      check();
+      ambienceRenderer = createAmbience();
+    }
 
     const canvas: HTMLCanvasElement | OffscreenCanvas =
       typeof OffscreenCanvas !== 'undefined' ? new OffscreenCanvas(width, height) : Object.assign(document.createElement('canvas'), { width, height });
@@ -121,29 +144,33 @@ export function exportVideo(
       bitrate,
       keyFrameInterval: 2,
       latencyMode: 'quality',
+      hardwareAcceleration: useSoftware ? 'prefer-software' : 'no-preference',
     });
     const sound = new AudioBufferSource({ codec: 'aac', bitrate: AUDIO_BITRATE });
     output.addVideoTrack(video, { frameRate: FPS });
     output.addAudioTrack(sound);
     await output.start();
+    check();
 
-    const clip = sliceAudio(audio, base.clipStart, base.clipEnd);
+    const clip = sliceAudio(audio, base.clipStart, base.clipEnd, base.studio.ending);
     await sound.add(clip);
     sound.close();
+    check();
 
     const total = Math.ceil(clip.duration * FPS);
+    if (background && !ambience) reader = createBackgroundReader(background.source, Math.max(width, height));
     const t0 = performance.now();
     for (let i = 0; i < total; i++) {
-      if (cancelled) throw new DOMException('Export annulé', 'AbortError');
-      const t = base.clipStart + i / FPS;
-      drawFrame(ctx, base, t);
-      // fondu au noir sur la dernière demi-seconde
-      const remain = clip.duration - i / FPS;
-      if (remain < 0.5) {
-        ctx.fillStyle = `rgba(0,0,0,${1 - remain / 0.5})`;
-        ctx.fillRect(0, 0, width, height);
-      }
-      await video.add(i / FPS, 1 / FPS);
+      check();
+      const elapsed = i / FPS;
+      const frame = background && reader
+        ? await reader.frameAt(loopTimestamp(elapsed, background.speed, background.source.start, background.source.duration))
+        : undefined;
+      check();
+      const time = base.clipStart + elapsed;
+      const generated = ambience && ambienceRenderer?.frame(ambience.settings, base.analysis, time, width, height, ambience.image);
+      drawFrame(ctx, base, time, frame, generated);
+      await video.add(elapsed, 1 / FPS);
       if (i % 10 === 0) {
         const el = (performance.now() - t0) / 1000;
         const p = (i + 1) / total;
@@ -152,7 +179,9 @@ export function exportVideo(
     }
     video.close();
     onProgress({ phase: 'finalize', progress: 1 });
+    check();
     await output.finalize();
+    check();
     const buf = (output.target as BufferTarget).buffer!;
     return new Blob([buf], { type: 'video/mp4' });
   })();
@@ -160,10 +189,15 @@ export function exportVideo(
   return {
     promise: promise.catch(async (e) => {
       if (output && output.state !== 'finalized' && output.state !== 'canceled') await output.cancel().catch(() => {});
+      check();
       throw e;
+    }).finally(() => {
+      reader?.close();
+      ambienceRenderer?.dispose();
     }),
     cancel: () => {
       cancelled = true;
+      reader?.close();
     },
   };
 }

@@ -26,6 +26,15 @@
 html, body { margin: 0; }
 /* l'attribut hidden doit primer sur les display des composants */
 [hidden] { display: none !important; }
+#ambience-settings { display: grid; gap: .65rem; }
+#ambience-settings summary { cursor: pointer; font-weight: 600; padding-block: .4rem; }
+#ambience-settings details[open] > div,
+#classic-visual-settings { display: grid; gap: .6rem; }
+.ambience-buttons { display: flex; gap: .5rem; }
+#ambience-focus { position: relative; width: fit-content; max-width: 100%; }
+#ambience-thumbnail { display: block; width: 7rem; max-width: 100%; border-radius: .5rem; cursor: crosshair; }
+#ambience-focus span { position: absolute; width: .85rem; height: .85rem; border: 2px solid white; box-shadow: 0 0 5px #000; border-radius: 50%; transform: translate(-50%, -50%); pointer-events: none; }
+#preview-canvas.ambience-source { cursor: crosshair; }
 
 body {
   background:
@@ -136,6 +145,11 @@ kbd {
 .dropzone_meta { color: var(--color-muted); }
 .dropzone_thumb { display: none; width: 4.5rem; height: 4.5rem; border-radius: var(--radius-small); background-size: cover; background-position: center; margin-bottom: 0.25rem; }
 .dropzone_component.is-loaded .dropzone_thumb { display: block; }
+#visual-status { margin: 0; color: var(--color-muted); }
+#visual-status.error_text { color: var(--color-danger); }
+#video-settings { align-items: center; flex-wrap: wrap; }
+#video-settings > label { min-width: 10rem; }
+#video-settings > button { flex: 0 0 auto; min-height: 2.75rem; }
 
 /* ---------- Champs ---------- */
 .field_row { display: flex; gap: 0.75rem; align-items: flex-end; }

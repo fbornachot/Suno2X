@@ -53,9 +53,9 @@ export function parseLyrics(text: string): LyricLine[] {
 }
 
 export function formatTime(t: number, withCs = true): string {
-  const s = Math.max(0, t);
-  const m = Math.floor(s / 60);
-  const sec = s - m * 60;
+  const centiseconds = Math.round(Math.max(0, Number.isFinite(t) ? t : 0) * 100);
+  const m = Math.floor(centiseconds / 6000);
+  const sec = (centiseconds % 6000) / 100;
   if (!withCs) return `${m}:${String(Math.floor(sec)).padStart(2, '0')}`;
   return `${String(m).padStart(2, '0')}:${sec.toFixed(2).padStart(5, '0')}`;
 }
@@ -64,9 +64,13 @@ export function formatTime(t: number, withCs = true): string {
 export function parseTime(v: string): number | null {
   const s = v.trim();
   if (!s) return null;
-  const m = /^(\d+):(\d+(?:[.,]\d+)?)$/.exec(s);
-  if (m) return parseInt(m[1], 10) * 60 + parseFloat(m[2].replace(',', '.'));
-  const n = parseFloat(s.replace(',', '.'));
+  const m = /^(\d+):([0-5]?\d(?:[.,]\d+)?)$/.exec(s);
+  if (m) {
+    const n = Number(m[1]) * 60 + Number(m[2].replace(',', '.'));
+    return Number.isFinite(n) ? n : null;
+  }
+  if (!/^\d+(?:[.,]\d+)?$/.test(s)) return null;
+  const n = Number(s.replace(',', '.'));
   return Number.isFinite(n) ? n : null;
 }
 
@@ -83,11 +87,11 @@ const MAX_LINE = 9;
 
 export function toTimed(lines: LyricLine[], songEnd: number): TimedLine[] {
   const timed = lines
-    .filter((l) => l.start !== null && l.text.trim())
+    .filter((l) => l.start !== null && Number.isFinite(l.start) && l.start >= 0 && l.start < songEnd && l.text.trim())
     .map((l) => ({ text: l.text.trim(), start: l.start! }))
     .sort((a, b) => a.start - b.start);
   return timed.map((l, i) => {
     const next = timed[i + 1]?.start ?? songEnd;
-    return { ...l, end: Math.min(next, l.start + MAX_LINE) };
+    return { ...l, end: Math.min(songEnd, next, l.start + MAX_LINE) };
   });
 }

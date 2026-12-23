@@ -1,10 +1,13 @@
 // Rendu d'une image de la vidéo. Fonction pure : (état, temps) → canvas.
 import { BAND_COUNT, getFrame, type Analysis, type FrameData } from './analysis';
 import type { TimedLine } from './lyrics';
+import { hookAge, type StudioSettings } from './hook';
 
 export type VizStyle = 'bars' | 'radial' | 'vu';
 
 export interface RenderState {
+  studio: StudioSettings;
+  cues: number[];
   width: number;
   height: number;
   /** image d'origine (nette) */
@@ -17,6 +20,7 @@ export interface RenderState {
   kenBurns: boolean;
   pulse: boolean;
   viz: VizStyle;
+  showViz?: boolean;
   colorA: string;
   colorB: string;
   title: string;
@@ -82,22 +86,24 @@ function setSpacing(ctx: Ctx, px: number) {
 
 // ---------------------------------------------------------------- Fond
 
-function drawCover(ctx: Ctx, img: CanvasImageSource, iw: number, ih: number, w: number, h: number, zoom: number, dx = 0, dy = 0) {
+function drawCover(ctx: Ctx, img: CanvasImageSource, iw: number, ih: number, w: number, h: number, zoom: number, dx = 0, dy = 0, focalX = 50, focalY = 50) {
   const s = Math.max(w / iw, h / ih) * zoom;
   const dw = iw * s;
   const dh = ih * s;
-  ctx.drawImage(img, (w - dw) / 2 + dx, (h - dh) / 2 + dy, dw, dh);
+  const left = clamp((w - dw) * focalX / 100 + dx, w - dw, 0);
+  const top = clamp((h - dh) * focalY / 100 + dy, h - dh, 0);
+  ctx.drawImage(img, left, top, dw, dh);
 }
 
-function drawBackground(ctx: Ctx, st: RenderState, t: number, fd: FrameData) {
+function drawBackground(ctx: Ctx, st: RenderState, t: number, fd: FrameData, videoFrame?: HTMLCanvasElement | OffscreenCanvas) {
   const { width: w, height: h } = st;
   const prog = clamp((t - st.clipStart) / Math.max(1, st.clipEnd - st.clipStart));
-  const src = st.blurred ?? st.image;
+  const src = videoFrame ?? st.blurred ?? st.image;
 
   if (src) {
     const zoom = (st.kenBurns ? 1.06 + 0.08 * prog : 1.06) + (st.pulse ? fd.bass * fd.bass * 0.035 : 0);
     const drift = st.kenBurns ? Math.sin(prog * Math.PI) * w * 0.015 : 0;
-    drawCover(ctx, src, st.imageW, st.imageH, w, h, zoom, drift, 0);
+    drawCover(ctx, src, videoFrame?.width ?? st.imageW, videoFrame?.height ?? st.imageH, w, h, zoom, drift, 0, st.studio.focalX, st.studio.focalY);
   } else {
     // fond par défaut : dégradé profond + halos de couleur
     ctx.fillStyle = '#07070c';
@@ -167,7 +173,9 @@ function layout(st: RenderState): Layout {
     radialCY: h * 0.5,
     radialR: Math.min(w, h) * 0.17,
   };
-  if (st.viz === 'bars') {
+  if (st.showViz === false) {
+    L.lyricsY = h * 0.53;
+  } else if (st.viz === 'bars') {
     L.vizBottom = progressY - (st.showProgress ? 70 : 20) * s;
     L.vizTop = L.vizBottom - h * (landscape ? 0.22 : 0.15);
     L.lyricsY = (L.vizTop + (st.showTitle ? h * 0.18 : 0)) / 2 + h * 0.04;
@@ -193,6 +201,8 @@ function layout(st: RenderState): Layout {
       L.lyricsY = top + (bottom - top) * 0.4;
     }
   }
+  L.lyricsY += h * (st.studio.lyricY - 50) / 100;
+  L.lyricsY = clamp(L.lyricsY, h * 0.23, h * 0.72);
   return L;
 }
 
@@ -421,7 +431,7 @@ function drawLyrics(ctx: Ctx, st: RenderState, L: Layout, t: number) {
   const idx = findLine(st.lyrics, t);
   const maxW = w * (L.landscape ? 0.72 : 0.84);
   const aspect = st.height / st.width;
-  const baseSize = (L.landscape ? 60 : st.viz === 'radial' && aspect < 1.1 ? 54 : aspect > 1.6 ? 74 : 66) * L.s;
+  const baseSize = (L.landscape ? 60 : st.viz === 'radial' && aspect < 1.1 ? 54 : aspect > 1.6 ? 74 : 66) * L.s * st.studio.lyricSize / 100;
   const FADE = 0.28;
 
   ctx.save();
@@ -570,20 +580,66 @@ function drawProgress(ctx: Ctx, st: RenderState, L: Layout, t: number) {
   ctx.restore();
 }
 
+function drawHook(ctx: Ctx, st: RenderState, t: number): boolean {
+  const text = st.studio.hookText.trim();
+  const age = hookAge(t, st.clipStart, st.cues, st.studio.hookRepeat);
+  if (!text || age === null) return false;
+  const { width: w, height: h } = st;
+  const s = Math.min(w, h) / 1080;
+  const alpha = Math.min(1, (2.6 - age) / 0.4);
+  ctx.save();
+  ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  const fitted = fitLines(ctx, text, w * 0.8, 112 * s * st.studio.hookSize / 100, 800, 2);
+  const scale = st.studio.hookEffect === 'pulse' ? 1 + Math.sin(age * Math.PI * 2) * 0.035 * Math.exp(-age) : 1;
+  const lh = fitted.size * 1.12;
+  const width = Math.max(...fitted.lines.map(l => ctx.measureText(l).width));
+  ctx.translate(w / 2, h * st.studio.hookY / 100); ctx.scale(scale, scale);
+  ctx.globalAlpha = alpha;
+  if (st.studio.hookContrast === 'plate') {
+    ctx.fillStyle = 'rgba(0,0,0,0.72)';
+    roundRect(ctx, -width / 2 - 24*s, -lh * fitted.lines.length / 2 - 16*s, width + 48*s, lh * fitted.lines.length + 32*s, 16*s); ctx.fill();
+  }
+  fitted.lines.forEach((line, i) => {
+    const y = (i - (fitted.lines.length - 1) / 2) * lh;
+    if (st.studio.hookEffect === 'echo') {
+      ctx.globalAlpha = alpha * 0.28 * Math.max(0, 1 - age / 1.5);
+      ctx.fillStyle = st.colorA; ctx.fillText(line, -24*s*Math.sin(age*3), y - 12*s);
+      ctx.fillStyle = st.colorB; ctx.fillText(line, 24*s*Math.sin(age*3), y + 12*s);
+      ctx.globalAlpha = alpha;
+    }
+    ctx.lineWidth = 10*s; ctx.lineJoin = 'round'; ctx.strokeStyle = 'rgba(0,0,0,0.8)';
+    ctx.strokeText(line, 0, y); ctx.fillStyle = '#fff'; ctx.fillText(line, 0, y);
+    if (st.studio.hookEffect === 'pass') {
+      const x = -width/2 + (age / 2.2) * (width + 180*s) - 90*s;
+      ctx.save(); ctx.beginPath(); ctx.rect(x, -h, 130*s, h*2); ctx.clip();
+      const g = ctx.createLinearGradient(x, 0, x+130*s, 0); g.addColorStop(0, st.colorA); g.addColorStop(1, st.colorB);
+      ctx.fillStyle = g; ctx.fillText(line, 0, y); ctx.restore();
+    }
+  });
+  ctx.restore(); return true;
+}
+
 // ---------------------------------------------------------------- Entrée
 
-export function drawFrame(ctx: Ctx, st: RenderState, t: number) {
+export function drawFrame(ctx: Ctx, st: RenderState, t: number, videoFrame?: HTMLCanvasElement | OffscreenCanvas, ambienceFrame?: HTMLCanvasElement) {
   const fd = getFrame(st.analysis, t);
   const L = layout(st);
   ctx.save();
   ctx.clearRect(0, 0, st.width, st.height);
-  drawBackground(ctx, st, t, fd);
-  if (st.viz === 'bars') drawBars(ctx, st, L, fd);
-  else if (st.viz === 'radial') drawRadial(ctx, st, L, fd, t);
-  else drawVu(ctx, st, L, fd);
+  if (ambienceFrame) ctx.drawImage(ambienceFrame, 0, 0, st.width, st.height);
+  else drawBackground(ctx, st, t, fd, videoFrame);
+  if (st.showViz !== false) {
+    if (st.viz === 'bars') drawBars(ctx, st, L, fd);
+    else if (st.viz === 'radial') drawRadial(ctx, st, L, fd, t);
+    else drawVu(ctx, st, L, fd);
+  }
   drawTitle(ctx, st, L);
-  drawLyrics(ctx, st, L, t);
+  if (!drawHook(ctx, st, t)) drawLyrics(ctx, st, L, t);
   drawProgress(ctx, st, L, t);
+  const remain = st.clipEnd - t;
+  if (st.studio.ending === 'fade' && remain >= 0 && remain < 0.5) {
+    ctx.fillStyle = `rgba(0,0,0,${clamp(1 - remain / 0.5)})`; ctx.fillRect(0, 0, st.width, st.height);
+  }
   ctx.restore();
 }
 

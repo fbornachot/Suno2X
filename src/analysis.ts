@@ -21,6 +21,8 @@ export interface Analysis {
   peakR: Float32Array;
   /** énergie des basses 0..1 (pulse du fond / radial) */
   bass: Float32Array;
+  /** Attaques détectées avant le lissage des bandes. */
+  onset: Float32Array;
 }
 
 export interface FrameData {
@@ -175,6 +177,25 @@ export async function analyzeAudio(
     }
   }
 
+  // Positive spectral flux before visual smoothing. Suppress the noise floor.
+  const flux = new Float32Array(frameCount);
+  for (let f = 1; f < frameCount; f++) {
+    for (let b = 0; b < BAND_COUNT; b++) {
+      const i = f * BAND_COUNT + b;
+      const delta = Math.max(-65, rawBands[i]) - Math.max(-65, rawBands[i - BAND_COUNT]);
+      flux[f] += Math.max(0, Math.min(20, delta)) * (b < 20 ? 1.5 : 1);
+    }
+  }
+  const ref = Math.max(65, flux.slice().sort()[Math.floor(frameCount * .97)]);
+  const onset = new Float32Array(frameCount);
+  for (let f = 1; f < frameCount-1; f++) {
+    const start = Math.max(0,f-12);
+    let avg = 0;
+    for(let k = start; k < f; k++) avg += flux[k] / (f-start);
+    const peak = flux[f] >= flux[f-1] && flux[f] > flux[f+1];
+    const hit = peak ? Math.min(1, (flux[f]-avg*1.35-8)/ref) : 0;
+    onset[f] = Math.max(onset[f-1]*.73, hit);
+  }
   normalizeBands(rawBands, frameCount);
 
   // Lissage attaque/relâchement (séquentiel, donc identique aperçu/export)
@@ -234,7 +255,7 @@ export async function analyzeAudio(
   }
 
   onProgress?.(1);
-  return { fps: FPS, frameCount, duration, bands, levelL, levelR, peakL, peakR, bass };
+  return { fps: FPS, frameCount, duration, bands, levelL, levelR, peakL, peakR, bass, onset };
 }
 
 const emptyBands = new Float32Array(BAND_COUNT);

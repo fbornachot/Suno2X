@@ -4,11 +4,35 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="theme-color" content="#08080d" />
-    <meta name="description" content="Transforme un MP3 Suno en vidéo MP4 prête pour X : image de fond, vumètres animés, paroles synchronisées. 100 % dans le navigateur." />
+    <meta name="description" content="Transforme un MP3 Suno en vidéo MP4 prête pour X : pochette ou fond vidéo en boucle, vumètres animés et paroles synchronisées. 100 % dans le navigateur." />
     <title>Suno2X — MP3 vers vidéo X</title>
+    <script>
+      if (location.protocol === 'file:') document.documentElement.classList.add('opened-as-file');
+    </script>
+    <style>
+      #file-notice { display: none; }
+      .opened-as-file .page-wrapper { display: none; }
+      .opened-as-file #file-notice {
+        display: block;
+        margin: min(12vh, 6rem) auto;
+        max-width: 32rem;
+        padding: 1.5rem;
+        font: 1rem/1.6 system-ui, sans-serif;
+        color: #eef0ff;
+        background: #171926;
+        border-radius: 1rem;
+      }
+      .opened-as-file body { background: #08080d; }
+      .opened-as-file #file-notice a { color: #8deaff; }
+    </style>
     <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%2308080d'/%3E%3Cg fill='%237c5cff'%3E%3Crect x='7' y='14' width='3' height='10' rx='1.5'/%3E%3Crect x='12' y='8' width='3' height='16' rx='1.5'/%3E%3Crect x='17' y='11' width='3' height='13' rx='1.5'/%3E%3C/g%3E%3Crect x='22' y='16' width='3' height='8' rx='1.5' fill='%2300e0ff'/%3E%3C/svg%3E" />
   </head>
   <body>
+    <main id="file-notice">
+      <h1>Ouvrir Suno2X dans le navigateur</h1>
+      <p>Cette copie locale a besoin d’un serveur pour charger les styles et les commandes.</p>
+      <p><a href="https://suno2x.vercel.app/">Ouvrir Suno2X sur Vercel</a></p>
+    </main>
     <div class="page-wrapper">
       <header class="header_component">
         <div class="padding-global">
@@ -48,17 +72,43 @@
                 </div>
               </section>
 
-              <!-- 2. Image -->
+              <!-- 2. Visuel -->
               <section class="panel_component" aria-labelledby="step-image">
-                <h2 class="panel_title" id="step-image"><span class="panel_step">2</span>Image de fond</h2>
-                <label class="dropzone_component is-image" data-drop="image">
-                  <input type="file" accept="image/*" class="dropzone_input" id="image-input" />
-                  <span class="dropzone_thumb" id="image-thumb" aria-hidden="true"></span>
-                  <span class="dropzone_text" id="image-label">Dépose une image ou <u>parcours</u></span>
-                  <span class="dropzone_meta text-size-tiny">JPG, PNG, WebP — idéalement ≥ 1080 px</span>
+                <h2 class="panel_title" id="step-image"><span class="panel_step">2</span>Visuel de fond</h2>
+                <label class="field_component">
+                  <span class="field_label">Fond</span>
+                  <select class="field_input" id="background-mode">
+                    <option value="media">Image ou vidéo</option>
+                    <optgroup label="Ambiance musicale" id="ambience-options"></optgroup>
+                  </select>
                 </label>
-                <div class="field_row">
+                <button class="button is-secondary is-small" type="button" id="suggest-ambience">Proposer une ambiance</button>
+                <div id="ambience-settings" hidden></div>
+                <p class="text-size-tiny" id="ambience-status" role="status" hidden></p>
+                <label class="dropzone_component is-image" data-drop="image">
+                  <input type="file" accept="image/*,video/mp4,.mp4" class="dropzone_input" id="image-input" aria-label="Importer une image ou un MP4 comme fond" />
+                  <span class="dropzone_thumb" id="image-thumb" aria-hidden="true"></span>
+                  <span class="dropzone_text" id="image-label">Choisir une image ou une vidéo</span>
+                  <span class="dropzone_meta text-size-tiny" id="visual-meta">JPG, PNG, WebP ou MP4</span>
+                </label>
+                <p class="text-size-tiny" id="visual-status" role="status" hidden></p>
+                <div class="field_row" id="video-settings" hidden>
                   <label class="field_component">
+                    <span class="field_label">Vitesse de la boucle</span>
+                    <select class="field_input" id="video-speed">
+                      <option value="0.5">0,5×</option>
+                      <option value="0.75">0,75×</option>
+                      <option value="1" selected>1×</option>
+                      <option value="1.25">1,25×</option>
+                      <option value="1.5">1,5×</option>
+                      <option value="2">2×</option>
+                    </select>
+                  </label>
+                  <button class="button is-link" type="button" id="video-remove">Retirer la vidéo</button>
+                </div>
+                <div id="classic-visual-settings">
+                <div class="field_row">
+                  <label class="field_component" id="image-blur-field">
                     <span class="field_label">Flou <output id="blur-out">0</output></span>
                     <input type="range" class="field_range" id="blur-input" min="0" max="40" value="0" />
                   </label>
@@ -70,6 +120,7 @@
                 <div class="toggle_group">
                   <label class="toggle_component"><input type="checkbox" id="kenburns-input" checked /><span class="toggle_switch"></span>Zoom lent</label>
                   <label class="toggle_component"><input type="checkbox" id="pulse-input" checked /><span class="toggle_switch"></span>Pulse sur les basses</label>
+                </div>
                 </div>
               </section>
 
@@ -119,10 +170,20 @@
                   <div class="sync_component" id="sync-component" hidden>
                     <div class="sync_header">
                       <p class="sync_status text-size-small" id="sync-status">0 / 0 lignes synchronisées</p>
-                      <div class="sync_offset" role="group" aria-label="Décaler toutes les paroles">
-                        <button type="button" class="button is-icon" data-offset="-0.1" title="Tout avancer de 0,1 s">−0,1s</button>
-                        <button type="button" class="button is-icon" data-offset="0.1" title="Tout retarder de 0,1 s">+0,1s</button>
+                      <div class="sync_offset" role="group" aria-label="Décaler la portée sélectionnée">
+                        <button type="button" class="button is-icon" data-offset="-0.1" title="Avancer la portée sélectionnée de 0,1 s">−0,1s</button>
+                        <button type="button" class="button is-icon" data-offset="0.1" title="Retarder la portée sélectionnée de 0,1 s">+0,1s</button>
                       </div>
+                    </div>
+                    <div class="timing_editor">
+                      <label class="field_component"><span class="field_label">Ligne à corriger</span><select class="field_input" id="timing-line"></select></label>
+                      <label class="field_component"><span class="field_label">Appliquer les décalages à</span><select class="field_input" id="timing-scope"><option value="following">Cette ligne et les suivantes</option><option value="line">Cette ligne seulement</option><option value="all">Toutes les lignes</option></select></label>
+                      <p class="text-size-tiny text-color-muted">−0,1 s : afficher plus tôt. +0,1 s : afficher plus tard. Les lignes précédentes restent en place avec « cette ligne et les suivantes ».</p>
+                      <div class="field_row"><label class="field_component"><span class="field_label">Début souhaité de la ligne</span><input class="field_input" id="timing-value" inputmode="decimal" placeholder="0:12.50" /></label><button type="button" class="button is-secondary is-small" id="timing-apply">Appliquer</button></div>
+                      <div class="button_row"><button type="button" class="button is-secondary is-small" id="timing-now">Caler à la lecture</button><button type="button" class="button is-secondary is-small" id="timing-listen">Écouter ce passage</button></div>
+                      <p class="text-size-tiny" id="timing-feedback" role="status" aria-live="polite"></p>
+                      <div class="button_row"><button type="button" class="button is-secondary is-small" id="timing-undo" disabled>Annuler la correction</button><button type="button" class="button is-secondary is-small" id="timing-reset">Remettre le calage à blanc</button></div>
+                      <p class="text-size-tiny text-color-muted">La remise à blanc conserve le texte et peut être annulée. Le calage auto remplace uniquement les lignes ciblées dans l’extrait.</p>
                     </div>
                     <button type="button" class="button is-primary is-wide" id="tap-start-btn">Synchroniser au tap</button>
                     <div class="tap_component" id="tap-component" hidden>

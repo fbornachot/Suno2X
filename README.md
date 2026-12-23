@@ -3,6 +3,7 @@
 MP3 Suno → vidéo MP4 prête à poster sur X. Tout tourne dans le navigateur : aucun fichier n'est envoyé sur un serveur.
 
 - Image de fond (flou, assombrissement, zoom lent, pulse sur les basses, couleurs auto extraites de l'image)
+- Fond vidéo MP4 en boucle, avec vitesse réglable et recadrage. La vidéo redémarre au début de l’extrait et seul le son du morceau est exporté. Pour la compatibilité des navigateurs, privilégier un MP4 H.264.
 - Vumètres animés par le son : **Spectre**, **Vinyle** (radial + visuel qui tourne), **VU stéréo**
 - **Lecture auto des métadonnées Suno** : titre, artiste, pochette (fond par défaut) et paroles (`TXXX:lyrics-xxx`)
 - Paroles synchronisées ligne par ligne (rien si instrumental) :

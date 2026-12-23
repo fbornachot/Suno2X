@@ -150,7 +150,7 @@ export function alignLines(lines: string[], words: AsrWord[], duration: number, 
   for (let i = 0; i < raw.length; i++) {
     const t = raw[i];
     if (t === null) continue;
-    if (t <= last + 0.25) raw[i] = null;
+    if (t <= last + 0.25) { raw[i] = null; conf[i] = 0; }
     else last = t;
   }
 
@@ -166,6 +166,7 @@ export function alignLines(lines: string[], words: AsrWord[], duration: number, 
       continue;
     }
     if (t === null) {
+      conf[i] = 0;
       let a = i - 1;
       while (a >= 0 && raw[a] === null) a--;
       let b = i + 1;
